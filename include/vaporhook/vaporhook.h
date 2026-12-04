@@ -53,8 +53,14 @@ vaporhook_status_t vaporhook_prepare(vaporhook_engine_t *engine, void *target, v
                                     void **trampoline_out);
 
 /*
- * The caller must stop execution in every target, detour and trampoline while
- * install/uninstall runs. All prepared hooks are committed as one set.
+ * W^X page-quiescence contract: install and uninstall temporarily strip
+ * PROT_EXEC (r-x -> rw- -> r-x) from every 4 KiB (system page size) code page
+ * covering a prepared target. Unrelated functions sharing the same 4 KiB page
+ * also become non-executable during patching, so the caller must guarantee
+ * full-thread / page-level quiescence: stop execution in every target, detour,
+ * trampoline, and any other function residing on the same page(s) as any
+ * target while install/uninstall runs. All prepared hooks are committed as
+ * one set.
  */
 vaporhook_status_t vaporhook_install(vaporhook_engine_t *engine);
 vaporhook_status_t vaporhook_uninstall(vaporhook_engine_t *engine);

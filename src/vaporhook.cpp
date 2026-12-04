@@ -697,16 +697,68 @@ void clear_error(vaporhook_engine &engine) {
     engine.error[0] = '\0';
 }
 
+#if defined(__GNUC__) || defined(__clang__)
+[[gnu::noinline]]
+#endif
+vaporhook_status_t restore_pages_rx(const std::vector<std::uintptr_t> &pages);
+
+#if defined(__GNUC__) || defined(__clang__)
+[[gnu::noinline]]
+#endif
+vaporhook_status_t apply_entry_bytes(HookEntry &entry, const std::vector<std::uint8_t> &desired,
+                                     const std::vector<std::uint8_t> &previous,
+                                     bool *inconsistent_out);
+
+bool overlaps_patching_code_page(std::uintptr_t target, std::size_t size) {
+    const std::size_t page_size = system_page_size();
+    if (size == 0 || target > UINTPTR_MAX - size ||
+        target + size > UINTPTR_MAX - (page_size - 1U)) {
+        return true;
+    }
+    const std::uintptr_t target_start = align_down(target, page_size);
+    const std::uintptr_t target_end = align_up(target + size, page_size);
+    const std::size_t target_span = target_end - target_start;
+
+    const auto overlaps_function = [&](std::uintptr_t fn_address) {
+        const std::uintptr_t fn_page = align_down(fn_address, page_size);
+        // Cover the entry page and the immediately following page when the function
+        // is not page-aligned, in case its body crosses a 4 KiB page boundary.
+        const std::size_t fn_span = (fn_address == fn_page) ? page_size : page_size * 2U;
+        return ranges_overlap(target_start, target_span, fn_page, fn_span);
+    };
+
+    const std::uintptr_t apply_address =
+        reinterpret_cast<std::uintptr_t>(&apply_entry_bytes);
+    const std::uintptr_t restore_address =
+        reinterpret_cast<std::uintptr_t>(&restore_pages_rx);
+    const std::uintptr_t install_address =
+        reinterpret_cast<std::uintptr_t>(&vaporhook_install);
+    const std::uintptr_t uninstall_address =
+        reinterpret_cast<std::uintptr_t>(&vaporhook_uninstall);
+    return overlaps_function(apply_address) || overlaps_function(restore_address) ||
+           overlaps_function(install_address) || overlaps_function(uninstall_address);
+}
+
 vaporhook_status_t prepare_entry(vaporhook_engine &engine, void *target_ptr, void *detour_ptr,
                                  std::unique_ptr<HookEntry> &entry_out) {
     const std::uintptr_t target = reinterpret_cast<std::uintptr_t>(target_ptr);
     const std::uintptr_t detour = reinterpret_cast<std::uintptr_t>(detour_ptr);
+
+    if (overlaps_patching_code_page(target, kMinimumPatchSize)) {
+        return set_error(engine, VAPORHOOK_ERROR_OVERLAPPING_TARGET,
+                         "target %p overlaps vaporhook patching code page", target_ptr);
+    }
 
     std::vector<DecodedRecord> records;
     std::size_t patch_size = 0;
     vaporhook_status_t status = decode_target(target, records, patch_size);
     if (status != VAPORHOOK_SUCCESS) {
         return set_error(engine, status, "failed to decode target %p", target_ptr);
+    }
+
+    if (overlaps_patching_code_page(target, patch_size)) {
+        return set_error(engine, VAPORHOOK_ERROR_OVERLAPPING_TARGET,
+                         "target range at %p overlaps vaporhook patching code page", target_ptr);
     }
 
     const std::size_t mapping_size = system_page_size();
@@ -766,6 +818,9 @@ vaporhook_status_t prepare_entry(vaporhook_engine &engine, void *target_ptr, voi
     return VAPORHOOK_SUCCESS;
 }
 
+#if defined(__GNUC__) || defined(__clang__)
+[[gnu::noinline]]
+#endif
 vaporhook_status_t restore_pages_rx(const std::vector<std::uintptr_t> &pages) {
     const std::size_t page_size = system_page_size();
     vaporhook_status_t status = VAPORHOOK_SUCCESS;
@@ -777,6 +832,9 @@ vaporhook_status_t restore_pages_rx(const std::vector<std::uintptr_t> &pages) {
     return status;
 }
 
+#if defined(__GNUC__) || defined(__clang__)
+[[gnu::noinline]]
+#endif
 vaporhook_status_t apply_entry_bytes(HookEntry &entry, const std::vector<std::uint8_t> &desired,
                                      const std::vector<std::uint8_t> &previous,
                                      bool *inconsistent_out) {

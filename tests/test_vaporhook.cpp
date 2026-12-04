@@ -595,6 +595,23 @@ void test_relative_branch_relocation() {
     CHECK(vaporhook_destroy(engine) == VAPORHOOK_SUCCESS);
 }
 
+void test_self_patching_page_rejected() {
+    vaporhook_engine_t *engine = nullptr;
+    CHECK(vaporhook_create(&engine) == VAPORHOOK_SUCCESS);
+    void *trampoline = nullptr;
+    CHECK(vaporhook_prepare(engine, reinterpret_cast<void *>(vaporhook_install),
+                            reinterpret_cast<void *>(detour_one), &trampoline) ==
+          VAPORHOOK_ERROR_OVERLAPPING_TARGET);
+    CHECK(trampoline == nullptr);
+    CHECK(vaporhook_prepare(engine, reinterpret_cast<void *>(vaporhook_uninstall),
+                            reinterpret_cast<void *>(detour_one), &trampoline) ==
+          VAPORHOOK_ERROR_OVERLAPPING_TARGET);
+    CHECK(trampoline == nullptr);
+    CHECK(vaporhook_state(engine) == VAPORHOOK_STATE_EMPTY);
+    CHECK(vaporhook_hook_count(engine) == 0);
+    CHECK(vaporhook_destroy(engine) == VAPORHOOK_SUCCESS);
+}
+
 } // namespace
 
 int main() {
@@ -607,6 +624,7 @@ int main() {
     test_rwx_target_rejected_at_install();
     test_process_duplicate_registry();
     test_relative_branch_relocation();
+    test_self_patching_page_rejected();
 
     if (failures == 0) {
         std::cout << "VaporHook tests passed\n";
